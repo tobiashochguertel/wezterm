@@ -315,6 +315,7 @@ impl WaylandWindow {
             invalidated: false,
             window: Some(window),
             window_frame,
+            decor_mode,
             dimensions,
             resize_increments: None,
             window_state: WindowState::default(),
@@ -602,6 +603,10 @@ pub struct WaylandWindowInner {
     surface_factor: f64,
     window: Option<XdgWindow>,
     pub(super) window_frame: FallbackFrame<WaylandState>,
+    /// The decoration mode we requested at window creation. Used to
+    /// reconcile the frame's hidden state with the compositor's
+    /// negotiated mode at each configure.
+    decor_mode: Option<DecorationMode>,
     dimensions: Dimensions,
     resize_increments: Option<ResizeIncrement>,
     window_state: WindowState,
@@ -954,6 +959,15 @@ impl WaylandWindowInner {
             self.window_frame.update_state(window_config.state);
             self.window_frame
                 .update_wm_capabilities(window_config.capabilities);
+            // When we asked for server-side decorations but the compositor
+            // resolved client-side — or has no decoration protocol at all —
+            // we must draw the CSD frame ourselves so its resize/move hit
+            // zones exist. Compositors that grant server-side mode keep the
+            // frame hidden.
+            self.window_frame.set_hidden(
+                !(self.decor_mode.is_some()
+                    && window_config.decoration_mode == DecorationMode::Client),
+            );
         }
 
         if let Some((mut w, mut h)) = pending.configure.take() {
