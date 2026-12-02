@@ -19,4 +19,4 @@ exec dbus-run-session -- gnome-shell-test-tool \
     "$MODE" --disable-animations \
     --extra-filter org.wezfurlong.wezterm \
     --wrap "$HERE/wrap.sh" \
-    "$HERE/test.js"
+    "$HERE/e2e.js"

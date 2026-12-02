@@ -276,22 +276,31 @@ impl WaylandWindow {
             _ => true,
         };
         window_frame.set_hidden(hidden);
+        let surface_width = dimensions
+            .pixels_to_surface(dimensions.pixel_width as i32)
+            .max(1);
+        let surface_height = dimensions
+            .pixels_to_surface(dimensions.pixel_height as i32)
+            .max(1);
         if !hidden {
             window_frame.resize(
-                NonZeroU32::new(dimensions.pixel_width as u32)
+                NonZeroU32::new(surface_width as u32)
                     .ok_or_else(|| anyhow!("dimensions {dimensions:?} are invalid"))?,
-                NonZeroU32::new(dimensions.pixel_height as u32)
+                NonZeroU32::new(surface_height as u32)
                     .ok_or_else(|| anyhow!("dimensions {dimensions:?} are invalid"))?,
             );
         }
 
         window.set_min_size(Some((32, 32)));
         let (x, y) = window_frame.location();
-        let surface_width = dimensions.pixels_to_surface(dimensions.pixel_width as i32);
-        let surface_height = dimensions.pixels_to_surface(dimensions.pixel_height as i32);
-        window
-            .xdg_surface()
-            .set_window_geometry(x, y, surface_width, surface_height);
+        let (geometry_width, geometry_height) =
+            window_frame.add_borders(surface_width as u32, surface_height as u32);
+        window.xdg_surface().set_window_geometry(
+            x,
+            y,
+            geometry_width as i32,
+            geometry_height as i32,
+        );
         window.commit();
 
         let pending_mouse = PendingMouse::create(window_id);
@@ -741,6 +750,28 @@ impl WaylandWindowInner {
         self.dimensions.pixels_to_surface(pixels)
     }
 
+    fn resize_frame_and_update_geometry(&mut self, surface_width: i32, surface_height: i32) {
+        let surface_width = surface_width.max(1) as u32;
+        let surface_height = surface_height.max(1) as u32;
+        if !self.window_frame.is_hidden() {
+            self.window_frame.resize(
+                NonZeroU32::new(surface_width).unwrap(),
+                NonZeroU32::new(surface_height).unwrap(),
+            );
+        }
+        let (x, y) = self.window_frame.location();
+        let (geometry_width, geometry_height) =
+            self.window_frame.add_borders(surface_width, surface_height);
+        if let Some(window) = self.window.as_mut() {
+            window.xdg_surface().set_window_geometry(
+                x,
+                y,
+                geometry_width as i32,
+                geometry_height as i32,
+            );
+        }
+    }
+
     pub(super) fn dispatch_dropped_files(&mut self, paths: Vec<PathBuf>) {
         self.events.dispatch(WindowEvent::DroppedFile(paths));
     }
@@ -964,10 +995,18 @@ impl WaylandWindowInner {
             // we must draw the CSD frame ourselves so its resize/move hit
             // zones exist. Compositors that grant server-side mode keep the
             // frame hidden.
+            let was_hidden = self.window_frame.is_hidden();
             self.window_frame.set_hidden(
                 !(self.decor_mode.is_some()
                     && window_config.decoration_mode == DecorationMode::Client),
             );
+            if was_hidden && !self.window_frame.is_hidden() {
+                self.resize_frame_and_update_geometry(
+                    self.pixels_to_surface(self.dimensions.pixel_width as i32),
+                    self.pixels_to_surface(self.dimensions.pixel_height as i32),
+                );
+                pending.refresh_decorations = true;
+            }
         }
 
         if let Some((mut w, mut h)) = pending.configure.take() {
@@ -982,6 +1021,15 @@ impl WaylandWindowInner {
 
                 // Do this early because this affects surface_to_pixels/pixels_to_surface
                 self.dimensions.dpi = dpi;
+
+                if !self.window_frame.is_hidden() {
+                    let (content_width, content_height) = self.window_frame.subtract_borders(
+                        NonZeroU32::new(w).unwrap_or(NonZeroU32::new(1).unwrap()),
+                        NonZeroU32::new(h).unwrap_or(NonZeroU32::new(1).unwrap()),
+                    );
+                    w = content_width.unwrap_or(NonZeroU32::new(1).unwrap()).get();
+                    h = content_height.unwrap_or(NonZeroU32::new(1).unwrap()).get();
+                }
 
                 let mut pixel_width = self.surface_to_pixels(w.try_into().unwrap());
                 let mut pixel_height = self.surface_to_pixels(h.try_into().unwrap());
@@ -1011,21 +1059,12 @@ impl WaylandWindowInner {
                 pixel_height = (pixel_height / scale) * scale;
 
                 log::trace!("Resizing frame");
-                if !self.window_frame.is_hidden() {
-                    // Clamp the size to at least one surface heigh/width.
-                    let width = NonZeroU32::new(w).unwrap_or(NonZeroU32::new(1).unwrap());
-                    let height = NonZeroU32::new(h).unwrap_or(NonZeroU32::new(1).unwrap());
-                    self.window_frame.resize(width, height);
-                    pending.refresh_decorations = true
-                }
-                let (x, y) = self.window_frame.location();
                 let surface_width = self.pixels_to_surface(pixel_width);
                 let surface_height = self.pixels_to_surface(pixel_height);
-                self.window
-                    .as_mut()
-                    .unwrap()
-                    .xdg_surface()
-                    .set_window_geometry(x, y, surface_width, surface_height);
+                if !self.window_frame.is_hidden() {
+                    pending.refresh_decorations = true
+                }
+                self.resize_frame_and_update_geometry(surface_width, surface_height);
                 // Compute the new pixel dimensions
                 let new_dimensions = Dimensions {
                     pixel_width: pixel_width.try_into().unwrap(),
