@@ -5,7 +5,7 @@ use std::time::Duration;
 use smithay_client_toolkit::compositor::SurfaceData;
 use smithay_client_toolkit::reexports::csd_frame::{DecorationsFrame, FrameClick};
 use smithay_client_toolkit::seat::pointer::{
-    PointerData, PointerDataExt, PointerEvent, PointerEventKind, PointerHandler,
+    CursorIcon, PointerData, PointerDataExt, PointerEvent, PointerEventKind, PointerHandler,
 };
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::wl_pointer::{ButtonState, WlPointer};
@@ -22,7 +22,7 @@ use super::WaylandConnection;
 impl PointerHandler for WaylandState {
     fn pointer_frame(
         &mut self,
-        _conn: &Connection,
+        conn: &Connection,
         _qh: &QueueHandle<Self>,
         pointer: &WlPointer,
         events: &[PointerEvent],
@@ -71,7 +71,7 @@ impl PointerHandler for WaylandState {
                 }
             }
         }
-        self.pointer_window_frame(pointer, events);
+        self.pointer_window_frame(conn, pointer, events);
     }
 }
 
@@ -211,7 +211,22 @@ fn event_serial(event: &PointerEvent) -> Option<u32> {
 }
 
 impl WaylandState {
-    fn pointer_window_frame(&mut self, pointer: &WlPointer, events: &[PointerEvent]) {
+    fn set_frame_cursor(&self, conn: &Connection, cursor: CursorIcon) {
+        let pointer = match &self.pointer {
+            Some(pointer) => pointer,
+            None => return,
+        };
+        if let Err(err) = pointer.set_cursor(conn, cursor) {
+            log::error!("set frame cursor: {}", err);
+        }
+    }
+
+    fn pointer_window_frame(
+        &mut self,
+        conn: &Connection,
+        pointer: &WlPointer,
+        events: &[PointerEvent],
+    ) {
         let windows = self.windows.borrow();
         let seat = pointer
             .data::<PointerUserData>()
@@ -237,23 +252,29 @@ impl WaylandState {
 
                 match evt.kind {
                     PointerEventKind::Enter { .. } => {
-                        inner.window_frame.click_point_moved(
+                        if let Some(cursor) = inner.window_frame.click_point_moved(
                             Duration::ZERO,
                             &evt.surface.id(),
                             x,
                             y,
-                        );
+                        ) {
+                            let cursor = inner.adjust_frame_cursor(cursor);
+                            self.set_frame_cursor(conn, cursor);
+                        }
                     }
                     PointerEventKind::Leave { .. } => {
                         inner.window_frame.click_point_left();
                     }
                     PointerEventKind::Motion { .. } => {
-                        inner.window_frame.click_point_moved(
+                        if let Some(cursor) = inner.window_frame.click_point_moved(
                             Duration::ZERO,
                             &evt.surface.id(),
                             x,
                             y,
-                        );
+                        ) {
+                            let cursor = inner.adjust_frame_cursor(cursor);
+                            self.set_frame_cursor(conn, cursor);
+                        }
                     }
                     PointerEventKind::Press { button, serial, .. }
                     | PointerEventKind::Release { button, serial, .. } => {

@@ -973,6 +973,8 @@ impl WaylandWindowInner {
                 window_state
             );
             self.window_state = window_state;
+            self.window_frame
+                .set_resizable(self.window_state.can_resize());
         }
 
         if pending.configure.is_none() {
@@ -1035,7 +1037,6 @@ impl WaylandWindowInner {
                 let mut pixel_height = self.surface_to_pixels(h.try_into().unwrap());
 
                 if self.window_state.can_resize() {
-                    self.window_frame.set_resizable(true);
                     if let Some(incr) = self.resize_increments {
                         let min_width = incr.base_width + incr.x;
                         let min_height = incr.base_height + incr.y;
@@ -1158,6 +1159,25 @@ impl WaylandWindowInner {
                     log::error!("hide_cursor: {}", err)
                 }
             }
+        }
+    }
+
+    pub(super) fn adjust_frame_cursor(&self, cursor: CursorIcon) -> CursorIcon {
+        let is_resize = matches!(
+            cursor,
+            CursorIcon::NResize
+                | CursorIcon::NeResize
+                | CursorIcon::EResize
+                | CursorIcon::SeResize
+                | CursorIcon::SResize
+                | CursorIcon::SwResize
+                | CursorIcon::WResize
+                | CursorIcon::NwResize
+        );
+        if is_resize && !self.window_state.can_resize() {
+            CursorIcon::Default
+        } else {
+            cursor
         }
     }
 

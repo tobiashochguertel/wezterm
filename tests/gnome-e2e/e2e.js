@@ -25,6 +25,7 @@ import Meta from 'gi://Meta';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 const BTN_LEFT = Clutter.BUTTON_PRIMARY; // mutter translates to evdev for wl_pointer.button
+const CURSOR_SHAPE_E_RESIZE = 18;
 const results = [];
 
 function report(name, ok, detail = '') {
@@ -146,6 +147,20 @@ export async function run() {
         assert(borderOff !== null,
             `no offset resized (${notes.join(' ')})`);
         return `border hit at ${borderOff}px inside edge`;
+    });
+
+    await check('pointer: right-edge hover requests resize cursor', async () => {
+        const [ok, bytes] = GLib.file_get_contents(logPath);
+        assert(ok, `failed to read ${logPath}`);
+        const text = new TextDecoder().decode(bytes);
+        const shape = new RegExp(
+            `wp_cursor_shape_device_v1#\\d+\\.set_shape\\(\\d+, ${CURSOR_SHAPE_E_RESIZE}\\)`
+        ).exec(text);
+        assert(shape, 'no e_resize cursor shape request seen');
+        const resize = /xdg_toplevel#\d+\.resize/.exec(text);
+        assert(!resize || shape.index < resize.index,
+            'first e_resize cursor shape request was not before the first resize grab');
+        return 'e_resize cursor shape requested before resize grab';
     });
 
     // --- pointer resize outward (grow), if room on the monitor
